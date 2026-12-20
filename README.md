@@ -34,3 +34,23 @@ The workflow checks the MOC3/model files, imports the Cubism SDK through the Uni
 ## License and repository visibility
 
 The Cubism SDK distribution is subject to the Live2D license agreements. This repository is currently public and contains the SDK archive chunks; verify that your license permits this storage and access. If it does not, change the repository to private and review access before continuing. Do not publish Unity license credentials or add them to the repository.
+
+
+## Build a real Cubism AssetBundle without a local Unity Hub
+
+If you do not have a computer available to create a `.ulf` file, use the manual workflow:
+
+**Actions → Build DeepSeek-chan Cubism AssetBundle (auto Personal license) → Run workflow**
+
+This workflow requests Unity's activation file on the GitHub runner, obtains a Unity Personal license using the credentials stored in GitHub Actions Secrets, then imports Cubism SDK and builds the AssetBundle. The generated license file remains on the temporary runner and is not uploaded as an artifact.
+
+Before running it, create or use a Unity account with an eligible Personal license and add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+- `UNITY_EMAIL`: Unity account email.
+- `UNITY_PASSWORD`: Unity account password.
+- `UNITY_TOTP_KEY` (optional): authenticator-app TOTP setup key, if the account uses authenticator-based two-factor authentication.
+- `EMAIL_PASSWORD` (optional): email-provider app password, if Unity sends sign-in verification codes by email and IMAP access is needed.
+
+Never put these values in repository files, workflow inputs, or commit messages. The workflow is manual-dispatch only; it does not run on every push.
+
+After a successful run, download the artifact named `DeepSeek-chan-Android-real-AssetBundle` (or the Windows variant). Its verification report records the serialized Unity object types found in the bundle. This is a genuine Unity-serialized AssetBundle, but successful parsing alone does not prove that a game runtime can instantiate the Cubism model.
