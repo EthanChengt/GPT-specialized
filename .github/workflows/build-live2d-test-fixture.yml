@@ -1,0 +1,137 @@
+name: Build DeepSeek-chan UnityFS test fixture
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-live2d-test-fixture.yml"
+      - "DeepSeek-chan-project.part*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Reassemble and extract project
+        shell: bash
+        run: |
+          set -euo pipefail
+          for part in DeepSeek-chan-project.part00 DeepSeek-chan-project.part01 DeepSeek-chan-project.part02; do
+            test -s "$part" || { echo "::error::Missing project part: $part"; exit 1; }
+          done
+          cat DeepSeek-chan-project.part00 DeepSeek-chan-project.part01 DeepSeek-chan-project.part02 > /tmp/DeepSeek-chan-project.zip
+          unzip -tq /tmp/DeepSeek-chan-project.zip
+          unzip -oq /tmp/DeepSeek-chan-project.zip -d project
+          test -s project/Assets/Live2D/DeepSeekChan/model.moc3
+          test -s project/Assets/Live2D/DeepSeekChan/model.model3.json
+
+      - name: Install UnityFS archive tooling
+        run: python -m pip install --disable-pip-version-check "UnityPy==1.25.4"
+
+      - name: Build and verify raw-resource UnityFS archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          import UnityPy
+          from UnityPy.enums import ArchiveFlags
+          from UnityPy.files.BundleFile import BundleFile
+          from UnityPy.files.File import File
+          from UnityPy.streams import EndianBinaryWriter
+
+          source = Path("project/Assets/Live2D/DeepSeekChan")
+          output = Path("output/DeepSeek-chan-test-fixture.unityfs")
+          if not source.is_dir():
+              raise SystemExit(f"Live2D source directory not found: {source}")
+
+          paths = sorted(p for p in source.rglob("*") if p.is_file())
+          if not paths:
+              raise SystemExit("No Live2D source files were found.")
+
+          rels = [p.relative_to(source).as_posix() for p in paths]
+          if not any(p.lower().endswith(".moc3") for p in rels):
+              raise SystemExit("MOC3 model file is missing.")
+          if not any(p.lower().endswith(".model3.json") for p in rels):
+              raise SystemExit("Cubism model3 JSON is missing.")
+          if not any(p.lower().endswith(".physics3.json") for p in rels):
+              raise SystemExit("Physics3 JSON is missing.")
+          if not any(p.lower().endswith(".exp3.json") for p in rels):
+              raise SystemExit("No exp3 expression files were found.")
+          if not any(p.lower().endswith(".motion3.json") for p in rels):
+              raise SystemExit("No motion3 files were found.")
+          if not any(p.lower().endswith(".png") for p in rels):
+              raise SystemExit("No PNG texture files were found.")
+
+          bundle = BundleFile.__new__(BundleFile)
+          File.__init__(bundle, parent=None, name=output.name)
+          bundle.signature = "UnityFS"
+          bundle.version = 7
+          bundle.version_player = "2022.3.0f1"
+          bundle.version_engine = "2022.3.0f1"
+          bundle.dataflags = ArchiveFlags(0)
+          bundle._uses_block_alignment = True
+          bundle._block_info_flags = 0
+          bundle.files = {}
+
+          manifest_entries = []
+          for path in paths:
+              rel = path.relative_to(source).as_posix()
+              data = path.read_bytes()
+              writer = EndianBinaryWriter()
+              writer.write_bytes(data)
+              writer.flags = 0
+              bundle.files[f"DeepSeekChan/{rel}"] = writer
+              manifest_entries.append({
+                  "path": f"DeepSeekChan/{rel}",
+                  "size": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+              })
+
+          raw = bundle.save("none")
+          output.write_bytes(raw)
+
+          # Re-open the produced archive with UnityPy and verify every directory entry.
+          check = UnityPy.load(str(output))
+          parsed = check.file
+          actual = set(parsed.files.keys())
+          expected = set(bundle.files.keys())
+          missing = sorted(expected - actual)
+          if missing:
+              raise SystemExit("UnityFS verification failed; missing entries: " + ", ".join(missing))
+          if not raw.startswith(b"UnityFS\\0"):
+              raise SystemExit("Output does not have a UnityFS signature.")
+
+          Path("output/manifest.json").write_text(
+              json.dumps({
+                  "format": "UnityFS",
+                  "kind": "raw-resource test fixture",
+                  "unitypy_version": UnityPy.__version__,
+                  "entry_count": len(manifest_entries),
+                  "entries": manifest_entries,
+                  "warning": "Contains raw Live2D source files as UnityFS directory entries. It is not a Unity-serialized Cubism AssetBundle and is not guaranteed to load in Unity runtime."
+              }, ensure_ascii=False, indent=2),
+              encoding="utf-8"
+          )
+          print(f"Created and parsed {output} ({len(raw)} bytes)")
+          print(f"Verified {len(actual)} directory entries")
+          PY
+
+      - name: Upload test fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepSeek-chan-UnityFS-test-fixture
+          path: output/
+          if-no-files-found: error
+          retention-days: 30
