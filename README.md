@@ -23,7 +23,7 @@ The workflow does not require manually uploading an already-extracted Unity proj
 
 ## Build
 
-1. Add your own Unity license contents as the repository Actions secret named `UNITY_LICENSE`.
+1. Configure Unity activation under repository Settings > Secrets and variables > Actions. For Personal, add `UNITY_LICENSE` (the contents of your Unity `.ulf` file), `UNITY_EMAIL`, and `UNITY_PASSWORD`. For Professional, add `UNITY_SERIAL`, `UNITY_EMAIL`, and `UNITY_PASSWORD`.
 2. Open **Actions** and select **Build DeepSeek-chan Cubism AssetBundle**.
 3. Select `Android` or `StandaloneWindows64`, then run the workflow.
 
