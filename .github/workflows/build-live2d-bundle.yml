@@ -55,7 +55,7 @@ jobs:
 
           cat DeepSeek-chan-project.part00 DeepSeek-chan-project.part01 DeepSeek-chan-project.part02 > /tmp/DeepSeek-chan-project.zip
           unzip -tq /tmp/DeepSeek-chan-project.zip
-          unzip -oq /tmp/DeepSeek-chan-project.zip -d .
+          unzip -oq /tmp/DeepSeek-chan-project.zip -d . -x .github/workflows/build-live2d-bundle.yml
 
           test -f ProjectSettings/ProjectVersion.txt || { echo "::error::ProjectSettings/ProjectVersion.txt missing after extraction."; exit 1; }
           test -f Assets/Editor/DeepSeekChanBundleBuilder.cs || { echo "::error::DeepSeekChanBundleBuilder.cs missing after extraction."; exit 1; }
@@ -109,13 +109,23 @@ jobs:
           echo "Selected SDK package: $sdk_package"
           ls -lh ThirdParty/CubismSdkForUnity.unitypackage
 
-      - name: Validate Unity license secret
+      - name: Validate Unity activation secrets
         shell: bash
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         run: |
-          if [ -z "${UNITY_LICENSE:-}" ]; then
-            echo "::error::GitHub Actions secret UNITY_LICENSE is not configured. Add your own Unity license contents under Settings > Secrets and variables > Actions."
+          set -euo pipefail
+          if [ -n "${UNITY_LICENSE:-}" ]; then
+            test -n "${UNITY_EMAIL:-}" || { echo "::error::UNITY_EMAIL is required for Unity Personal activation."; exit 1; }
+            test -n "${UNITY_PASSWORD:-}" || { echo "::error::UNITY_PASSWORD is required for Unity Personal activation."; exit 1; }
+          elif [ -n "${UNITY_SERIAL:-}" ]; then
+            test -n "${UNITY_EMAIL:-}" || { echo "::error::UNITY_EMAIL is required for Unity Professional activation."; exit 1; }
+            test -n "${UNITY_PASSWORD:-}" || { echo "::error::UNITY_PASSWORD is required for Unity Professional activation."; exit 1; }
+          else
+            echo "::error::Configure Unity Personal (UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD) or Professional (UNITY_SERIAL, UNITY_EMAIL, UNITY_PASSWORD) secrets under Settings > Secrets and variables > Actions."
             exit 1
           fi
 
@@ -123,6 +133,9 @@ jobs:
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         with:
           projectPath: .
           unityVersion: 6000.0.85f1
