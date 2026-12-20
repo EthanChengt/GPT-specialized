@@ -25,6 +25,17 @@ jobs:
         with:
           lfs: true
 
+      - name: Reassemble and extract Unity project archive
+        shell: bash
+        run: |
+          if [ ! -f ProjectSettings/ProjectVersion.txt ]; then
+            parts=(DeepSeek-chan-project.part*)
+            if [ -f "${parts[0]}" ]; then
+              cat "${parts[@]}" > /tmp/DeepSeek-chan-project.zip
+              unzip -oq /tmp/DeepSeek-chan-project.zip -d .
+            fi
+          fi
+
       - name: Validate Unity project and Cubism SDK
         shell: bash
         run: |
