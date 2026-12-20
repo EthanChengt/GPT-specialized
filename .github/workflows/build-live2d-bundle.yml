@@ -1,0 +1,65 @@
+name: Build DeepSeek-chan Cubism AssetBundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      targetPlatform:
+        description: Unity AssetBundle target platform
+        required: true
+        type: choice
+        default: Android
+        options:
+          - Android
+          - StandaloneWindows64
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Validate Unity project and Cubism SDK
+        shell: bash
+        run: |
+          test -f ProjectSettings/ProjectVersion.txt || { echo "Unity project files are missing. Upload the contents of DeepSeek-chan_Cubism_Unity6_BuildProject.zip to the repository root."; exit 1; }
+          test -f Assets/Editor/DeepSeekChanBundleBuilder.cs || { echo "Build script is missing."; exit 1; }
+          test -s ThirdParty/CubismSdkForUnity.unitypackage || { echo "Official Cubism SDK package missing at ThirdParty/CubismSdkForUnity.unitypackage."; exit 1; }
+
+      - name: Import official Cubism SDK
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          projectPath: .
+          unityVersion: 6000.0.85f1
+          targetPlatform: ${{ inputs.targetPlatform }}
+          buildMethod: DeepSeekChan.Editor.DeepSeekChanBundleBuilder.ImportSdkPackage
+
+      - name: Build and verify AssetBundle
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          projectPath: .
+          unityVersion: 6000.0.85f1
+          targetPlatform: ${{ inputs.targetPlatform }}
+          buildMethod: DeepSeekChan.Editor.DeepSeekChanBundleBuilder.BuildFromCI
+          customParameters: -bundleTarget ${{ inputs.targetPlatform }}
+
+      - name: Upload verified AssetBundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepSeek-chan-${{ inputs.targetPlatform }}
+          path: |
+            AssetBundleOutput/${{ inputs.targetPlatform }}/DeepSeek-chan.ab
+            AssetBundleOutput/${{ inputs.targetPlatform }}/BuildInfo.txt
+            AssetBundleOutput/${{ inputs.targetPlatform }}/deepseek_chan.manifest
+          if-no-files-found: error
+          retention-days: 30
