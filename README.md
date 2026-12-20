@@ -1,24 +1,36 @@
 # DeepSeek-chan Live2D AssetBundle Builder
 
-This repository is the target for the Cubism SDK-compatible Unity AssetBundle test project.
+This repository builds a Cubism SDK-compatible Unity AssetBundle from the supplied DeepSeek-chan Live2D model files.
 
-## Required project upload
+## Files currently stored in this repository
 
-Upload and extract the contents of `DeepSeek-chan_Cubism_Unity6_BuildProject.zip` into the repository root. The expected files include:
+The Unity project archive is stored as three ordered chunks:
 
-- `Assets/Live2D/DeepSeekChan/`
-- `Assets/Editor/DeepSeekChanBundleBuilder.cs`
-- `Packages/manifest.json`
-- `ProjectSettings/ProjectVersion.txt`
-- `ThirdParty/CubismSdkForUnity.unitypackage` (official SDK package; not redistributed here)
-- `.github/workflows/build-live2d-bundle.yml`
+- `DeepSeek-chan-project.part00`
+- `DeepSeek-chan-project.part01`
+- `DeepSeek-chan-project.part02`
 
-The repository is currently empty, so the Unity project archive itself still needs to be uploaded. Do not commit Unity license files or credentials.
+The official Cubism SDK distribution ZIP is stored as two ordered chunks:
 
-## Build requirements
+- `CubismSdkForUnity-5-r.6.2.zip.001`
+- `CubismSdkForUnity-5-r.6.2.zip.002`
 
-1. Add the official Cubism SDK for Unity URP package at `ThirdParty/CubismSdkForUnity.unitypackage`.
-2. Add your own Unity license file contents as the Actions secret `UNITY_LICENSE`.
-3. Run the workflow **Build DeepSeek-chan Cubism AssetBundle** and choose Android or StandaloneWindows64.
+The GitHub Actions workflow reassembles both archives, validates them, extracts the Unity project, locates the SDK `.unitypackage`, and places it at:
 
-The workflow will upload the resulting `.ab` and verification report as an Actions artifact. The final AssetBundle is not produced until this remote build succeeds.
+`ThirdParty/CubismSdkForUnity.unitypackage`
+
+The workflow does not require manually uploading an already-extracted Unity project or renaming the SDK archive.
+
+## Build
+
+1. Add your own Unity license contents as the repository Actions secret named `UNITY_LICENSE`.
+2. Open **Actions** and select **Build DeepSeek-chan Cubism AssetBundle**.
+3. Select `Android` or `StandaloneWindows64`, then run the workflow.
+
+A push that changes the workflow, project chunks, or SDK chunks also starts an Android build automatically.
+
+The workflow checks the MOC3/model files, imports the Cubism SDK through the Unity Editor build method, verifies the imported Cubism runtime, builds the AssetBundle, and uploads the output directory as an Actions artifact. The final `.ab` is not considered complete until the workflow succeeds and the artifact exists.
+
+## License and repository visibility
+
+The Cubism SDK distribution is subject to the Live2D license agreements. This repository is currently public and contains the SDK archive chunks; verify that your license permits this storage and access. If it does not, change the repository to private and review access before continuing. Do not publish Unity license credentials or add them to the repository.
