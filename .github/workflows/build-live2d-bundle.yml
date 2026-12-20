@@ -1,6 +1,14 @@
 name: Build DeepSeek-chan Cubism AssetBundle
 
 on:
+  # Rebuild automatically when the project, SDK chunks, or this workflow changes.
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/build-live2d-bundle.yml"
+      - "DeepSeek-chan-project.part*"
+      - "CubismSdkForUnity-5-r.6.2.zip.*"
   workflow_dispatch:
     inputs:
       targetPlatform:
@@ -18,59 +26,154 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      TARGET_PLATFORM: ${{ github.event.inputs.targetPlatform || 'Android' }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           lfs: true
 
-      - name: Reassemble and extract Unity project archive
+      - name: Reassemble and validate Unity project archive
         shell: bash
         run: |
-          if [ ! -f ProjectSettings/ProjectVersion.txt ]; then
-            parts=(DeepSeek-chan-project.part*)
-            if [ -f "${parts[0]}" ]; then
-              cat "${parts[@]}" > /tmp/DeepSeek-chan-project.zip
-              unzip -oq /tmp/DeepSeek-chan-project.zip -d .
-            fi
+          set -euo pipefail
+          shopt -s nullglob
+
+          parts=(DeepSeek-chan-project.part*)
+          if [ "${#parts[@]}" -ne 3 ]; then
+            echo "::error::Expected exactly 3 DeepSeek-chan project parts; found ${#parts[@]}."
+            printf 'Found: %s\n' "${parts[@]}"
+            exit 1
           fi
 
-      - name: Validate Unity project and Cubism SDK
+          for part in DeepSeek-chan-project.part00 DeepSeek-chan-project.part01 DeepSeek-chan-project.part02; do
+            test -s "$part" || { echo "::error::Missing or empty project part: $part"; exit 1; }
+          done
+
+          cat DeepSeek-chan-project.part00 DeepSeek-chan-project.part01 DeepSeek-chan-project.part02 > /tmp/DeepSeek-chan-project.zip
+          unzip -tq /tmp/DeepSeek-chan-project.zip
+          unzip -oq /tmp/DeepSeek-chan-project.zip -d .
+
+          test -f ProjectSettings/ProjectVersion.txt || { echo "::error::ProjectSettings/ProjectVersion.txt missing after extraction."; exit 1; }
+          test -f Assets/Editor/DeepSeekChanBundleBuilder.cs || { echo "::error::DeepSeekChanBundleBuilder.cs missing after extraction."; exit 1; }
+          test -s Assets/Live2D/DeepSeekChan/model.moc3 || { echo "::error::Live2D MOC3 model missing."; exit 1; }
+          test -s Assets/Live2D/DeepSeekChan/model.model3.json || { echo "::error::Cubism model3 JSON missing."; exit 1; }
+          echo "Unity editor version requested by project:"
+          cat ProjectSettings/ProjectVersion.txt
+
+      - name: Reassemble and install official Cubism SDK package
         shell: bash
         run: |
-          test -f ProjectSettings/ProjectVersion.txt || { echo "Unity project files are missing. Upload the contents of DeepSeek-chan_Cubism_Unity6_BuildProject.zip to the repository root."; exit 1; }
-          test -f Assets/Editor/DeepSeekChanBundleBuilder.cs || { echo "Build script is missing."; exit 1; }
-          test -s ThirdParty/CubismSdkForUnity.unitypackage || { echo "Official Cubism SDK package missing at ThirdParty/CubismSdkForUnity.unitypackage."; exit 1; }
+          set -euo pipefail
+          shopt -s nullglob
 
-      - name: Import official Cubism SDK
+          sdk_parts=(CubismSdkForUnity-5-r.6.2.zip.???)
+          if [ "${#sdk_parts[@]}" -ne 2 ]; then
+            echo "::error::Expected the two Cubism SDK ZIP parts (.001 and .002); found ${#sdk_parts[@]}."
+            printf 'Found: %s\n' "${sdk_parts[@]}"
+            exit 1
+          fi
+
+          test -s CubismSdkForUnity-5-r.6.2.zip.001
+          test -s CubismSdkForUnity-5-r.6.2.zip.002
+          cat CubismSdkForUnity-5-r.6.2.zip.001 CubismSdkForUnity-5-r.6.2.zip.002 > /tmp/CubismSdkForUnity-5-r.6.2.zip
+          unzip -tq /tmp/CubismSdkForUnity-5-r.6.2.zip
+
+          mkdir -p /tmp/cubism-sdk-unpacked ThirdParty
+          unzip -oq /tmp/CubismSdkForUnity-5-r.6.2.zip -d /tmp/cubism-sdk-unpacked
+
+          mapfile -t packages < <(find /tmp/cubism-sdk-unpacked -type f -iname '*.unitypackage' | sort)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "::error::The reassembled SDK ZIP contains no .unitypackage file."
+            find /tmp/cubism-sdk-unpacked -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          if [ "${#packages[@]}" -gt 1 ]; then
+            mapfile -t urp_packages < <(printf '%s\n' "${packages[@]}" | grep -i 'urp' || true)
+            if [ "${#urp_packages[@]}" -ne 1 ]; then
+              echo "::error::Multiple Unity packages found and no unique URP package could be selected."
+              printf '%s\n' "${packages[@]}"
+              exit 1
+            fi
+            sdk_package="${urp_packages[0]}"
+          else
+            sdk_package="${packages[0]}"
+          fi
+
+          cp "$sdk_package" ThirdParty/CubismSdkForUnity.unitypackage
+          test -s ThirdParty/CubismSdkForUnity.unitypackage
+          echo "Selected SDK package: $sdk_package"
+          ls -lh ThirdParty/CubismSdkForUnity.unitypackage
+
+      - name: Validate Unity license secret
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ -z "${UNITY_LICENSE:-}" ]; then
+            echo "::error::GitHub Actions secret UNITY_LICENSE is not configured. Add your own Unity license contents under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Import Cubism SDK into Unity project
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
         with:
           projectPath: .
           unityVersion: 6000.0.85f1
-          targetPlatform: ${{ inputs.targetPlatform }}
+          targetPlatform: ${{ env.TARGET_PLATFORM }}
           buildMethod: DeepSeekChan.Editor.DeepSeekChanBundleBuilder.ImportSdkPackage
 
-      - name: Build and verify AssetBundle
+      - name: Verify Cubism SDK import
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d Assets/Live2D/Cubism || { echo "::error::Cubism SDK import did not create Assets/Live2D/Cubism."; exit 1; }
+          find Assets/Live2D/Cubism -type f | head -40
+          if ! find Assets/Live2D/Cubism -type f | grep -Eiq '\.(dll|so|dylib)$'; then
+            echo "::error::Cubism Core native library was not found after SDK import."
+            exit 1
+          fi
+
+      - name: Build Cubism AssetBundle
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
         with:
           projectPath: .
           unityVersion: 6000.0.85f1
-          targetPlatform: ${{ inputs.targetPlatform }}
+          targetPlatform: ${{ env.TARGET_PLATFORM }}
           buildMethod: DeepSeekChan.Editor.DeepSeekChanBundleBuilder.BuildFromCI
-          customParameters: -bundleTarget ${{ inputs.targetPlatform }}
+          customParameters: -bundleTarget ${{ env.TARGET_PLATFORM }}
 
-      - name: Upload verified AssetBundle
+      - name: Verify AssetBundle output
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_dir="AssetBundleOutput/${TARGET_PLATFORM}"
+          bundle="$output_dir/DeepSeek-chan.ab"
+          test -s "$bundle" || {
+            echo "::error::Expected AssetBundle was not created at $bundle."
+            echo "Available output files:"
+            find AssetBundleOutput -maxdepth 4 -type f -print 2>/dev/null || true
+            exit 1
+          }
+
+          echo "AssetBundle verification:"
+          ls -lh "$bundle"
+          sha256sum "$bundle"
+          test -s "$output_dir/BuildInfo.txt" || echo "::warning::BuildInfo.txt was not produced."
+          test -s "$output_dir/deepseek_chan.manifest" || echo "::warning::deepseek_chan.manifest was not produced."
+
+      - name: Upload AssetBundle and build reports
         uses: actions/upload-artifact@v4
         with:
-          name: DeepSeek-chan-${{ inputs.targetPlatform }}
-          path: |
-            AssetBundleOutput/${{ inputs.targetPlatform }}/DeepSeek-chan.ab
-            AssetBundleOutput/${{ inputs.targetPlatform }}/BuildInfo.txt
-            AssetBundleOutput/${{ inputs.targetPlatform }}/deepseek_chan.manifest
+          name: DeepSeek-chan-${{ env.TARGET_PLATFORM }}
+          path: AssetBundleOutput/${{ env.TARGET_PLATFORM }}/
           if-no-files-found: error
           retention-days: 30
